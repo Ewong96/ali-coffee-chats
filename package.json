@@ -6,7 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test:migration": "node scripts/test/migration.test.mjs",
+    "test:lib": "tsx scripts/test/lib.test.mts",
+    "test:e2e": "bash scripts/test/e2e.sh",
+    "test": "npm run test:migration && npm run test:lib && npm run test:e2e",
+    "seed:test": "PGLITE_DIR=.data/test-pglite tsx scripts/test/seed.mts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",
@@ -31,6 +37,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tailwindcss": "^4",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }
