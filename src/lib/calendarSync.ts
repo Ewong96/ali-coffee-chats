@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { Booking, Member } from "@/db/schema";
-import { CLUB_NAME, yearLabel } from "./config";
+import type { Club } from "./club";
+import { yearLabel } from "./config";
 import { GoogleAuthError, createEvent, markGoogleDisconnected } from "./google";
 import { fmtDateTime, tzAbbrev } from "./time";
 
@@ -11,25 +12,26 @@ export type SyncResult = { ok: true; location: string } | { ok: false; error: st
  * Create the Google Calendar event for a booking on the host's calendar (student as guest) and
  * record the result on the booking. Safe to call again after a failure.
  */
-export async function syncBookingToCalendar(booking: Booking, member: Member): Promise<SyncResult> {
+export async function syncBookingToCalendar(club: Club, booking: Booking, member: Member): Promise<SyncResult> {
   const db = await getDb();
   if (booking.googleEventId) return { ok: true, location: booking.location };
   if (!member.googleRefreshToken) {
     return { ok: false, error: "Host is not connected to Google Calendar." };
   }
+  const tz = club.timezone;
   const useMeet = booking.mode === "virtual" && !member.virtualLink;
   const location = booking.mode === "in_person" ? member.location || booking.location : member.virtualLink || booking.location;
   const modeLabel =
     booking.mode === "in_person" ? `In person — ${location}` : useMeet ? "Virtual — Google Meet (link in this invite)" : `Virtual — ${location}`;
   const description = [
-    `${CLUB_NAME} coffee chat between ${booking.studentName} and ${member.name || member.email}${member.title ? ` (${member.title})` : ""}.`,
+    `${club.name} coffee chat between ${booking.studentName} and ${member.name || member.email}${member.title ? ` (${member.title})` : ""}.`,
     "",
     modeLabel,
-    `When: ${fmtDateTime(booking.startsAt)} ${tzAbbrev(booking.startsAt)}`,
+    `When: ${fmtDateTime(booking.startsAt, tz)} ${tzAbbrev(tz, booking.startsAt)}`,
     "",
     booking.studentNotes ? `What ${booking.studentName} would like to talk about:\n${booking.studentNotes}` : "",
     "",
-    `Student: ${booking.studentName} <${booking.studentEmail}>${booking.studentYear ? ` · ${yearLabel(booking.studentYear)}` : ""}`,
+    `Student: ${booking.studentName} <${booking.studentEmail}>${booking.studentYear ? ` · ${yearLabel(club.classYears, booking.studentYear)}` : ""}`,
     `Host: ${member.name || member.email} <${member.email}>`,
     "",
     `Need to reschedule? Reply to this invite so your host can cancel and you can rebook.`,
@@ -40,10 +42,11 @@ export async function syncBookingToCalendar(booking: Booking, member: Member): P
   try {
     const ev = await createEvent({
       refreshToken: member.googleRefreshToken,
-      summary: `${CLUB_NAME} Coffee Chat: ${booking.studentName} & ${member.name || member.email}`,
+      summary: `${club.name} Coffee Chat: ${booking.studentName} & ${member.name || member.email}`,
       description,
       start: booking.startsAt,
       end: booking.endsAt,
+      timeZone: tz,
       attendees: booking.studentEmail ? [{ email: booking.studentEmail, displayName: booking.studentName }] : [],
       location: useMeet ? undefined : location,
       createMeet: useMeet,

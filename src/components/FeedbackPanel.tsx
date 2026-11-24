@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { logManualChat, saveFeedback, type FeedbackInput } from "@/app/actions/member";
-import { CLASS_YEARS, yearLabel } from "@/lib/config";
+import { yearLabel, type ClubSettings } from "@/lib/config";
 import { fmtDateTime } from "@/lib/time";
 
 export type PastChat = {
@@ -17,7 +17,7 @@ export type PastChat = {
   feedback: { attended: boolean; program: string; rating: number | null; notes: string } | null;
 };
 
-export default function FeedbackPanel({ chats, today }: { chats: PastChat[]; today: string }) {
+export default function FeedbackPanel({ settings, chats, today }: { settings: ClubSettings; chats: PastChat[]; today: string }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [logging, setLogging] = useState(false);
   const pending = chats.filter((c) => !c.feedback).length;
@@ -30,7 +30,7 @@ export default function FeedbackPanel({ chats, today }: { chats: PastChat[]; tod
           {logging ? "Close" : "+ Log a chat"}
         </button>
       </div>
-      {logging && <ManualChatForm today={today} onDone={() => setLogging(false)} />}
+      {logging && <ManualChatForm settings={settings} today={today} onDone={() => setLogging(false)} />}
       {!chats.length && <p className="text-sm text-stone-500">No past chats yet. Once a chat has happened it will appear here.</p>}
       {pending > 0 && (
         <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -43,11 +43,11 @@ export default function FeedbackPanel({ chats, today }: { chats: PastChat[]; tod
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="font-medium text-stone-900">
-                  {fmtDateTime(new Date(c.startsAt))}
+                  {fmtDateTime(new Date(c.startsAt), settings.timezone)}
                   {c.manual && <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 text-xs font-normal text-stone-600">logged manually</span>}
                 </div>
                 <div className="text-sm text-stone-700">
-                  {c.studentName}{c.studentYear && <span className="text-stone-500"> · {yearLabel(c.studentYear)}</span>} · <span className="text-stone-500">{c.studentEmail}</span>
+                  {c.studentName}{c.studentYear && <span className="text-stone-500"> · {yearLabel(settings.classYears, c.studentYear)}</span>} · <span className="text-stone-500">{c.studentEmail}</span>
                 </div>
                 {c.feedback && (
                   <div className="mt-1 text-sm text-stone-600">
@@ -67,7 +67,7 @@ export default function FeedbackPanel({ chats, today }: { chats: PastChat[]; tod
                 {openId === c.id ? "Close" : c.feedback ? "Edit feedback" : "Leave feedback"}
               </button>
             </div>
-            {openId === c.id && <FeedbackForm chat={c} onDone={() => setOpenId(null)} />}
+            {openId === c.id && <FeedbackForm slug={settings.slug} chat={c} onDone={() => setOpenId(null)} />}
           </li>
         ))}
       </ul>
@@ -75,7 +75,7 @@ export default function FeedbackPanel({ chats, today }: { chats: PastChat[]; tod
   );
 }
 
-function FeedbackForm({ chat, onDone }: { chat: PastChat; onDone: () => void }) {
+function FeedbackForm({ slug, chat, onDone }: { slug: string; chat: PastChat; onDone: () => void }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +89,7 @@ function FeedbackForm({ chat, onDone }: { chat: PastChat; onDone: () => void }) 
     setError(null);
     const input: FeedbackInput = { attended, program, rating: attended ? rating : null, notes };
     start(async () => {
-      const res = await saveFeedback(chat.id, input);
+      const res = await saveFeedback(slug, chat.id, input);
       if (!res.ok) return setError(res.error ?? "Could not save.");
       router.refresh();
       onDone();
@@ -150,7 +150,7 @@ function FeedbackForm({ chat, onDone }: { chat: PastChat; onDone: () => void }) 
   );
 }
 
-function ManualChatForm({ today, onDone }: { today: string; onDone: () => void }) {
+function ManualChatForm({ settings, today, onDone }: { settings: ClubSettings; today: string; onDone: () => void }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -168,7 +168,7 @@ function ManualChatForm({ today, onDone }: { today: string; onDone: () => void }
     e.preventDefault();
     setError(null);
     start(async () => {
-      const res = await logManualChat({ studentName, studentEmail, studentYear, date, time, feedback: { attended, program, rating: attended ? rating : null, notes } });
+      const res = await logManualChat(settings.slug, { studentName, studentEmail, studentYear, date, time, feedback: { attended, program, rating: attended ? rating : null, notes } });
       if (!res.ok) return setError(res.error ?? "Could not save.");
       router.refresh();
       onDone();
@@ -184,13 +184,13 @@ function ManualChatForm({ today, onDone }: { today: string; onDone: () => void }
       </div>
       <div>
         <label className="label" htmlFor="mc-email">Student email <span className="font-normal normal-case text-stone-400">(optional)</span></label>
-        <input id="mc-email" type="email" className="input" value={studentEmail} onChange={(e) => setStudentEmail(e.target.value)} placeholder="name@stern.nyu.edu" />
+        <input id="mc-email" type="email" className="input" value={studentEmail} onChange={(e) => setStudentEmail(e.target.value)} placeholder="name@school.edu" />
       </div>
       <div>
         <label className="label" htmlFor="mc-year">Class year</label>
         <select id="mc-year" className="input" value={studentYear} onChange={(e) => setStudentYear(e.target.value)}>
           <option value="">Not sure</option>
-          {CLASS_YEARS.map((y) => (
+          {settings.classYears.map((y) => (
             <option key={y.id} value={y.id}>{y.label}</option>
           ))}
         </select>

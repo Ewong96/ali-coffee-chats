@@ -1,6 +1,8 @@
-import { desc, inArray } from "drizzle-orm";
-import { currentMember } from "@/auth";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import type { NextRequest } from "next/server";
+import { currentClubAdmin } from "@/auth";
 import { getDb, schema } from "@/db";
+import { getClubBySlug, getDefaultClub } from "@/lib/club";
 import { yearLabel } from "@/lib/config";
 import { fmtDateTime } from "@/lib/time";
 
@@ -11,16 +13,22 @@ const csvCell = (v: unknown) => {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-/** CSV of all chat feedback. Admins only. */
-export async function GET() {
-  const me = await currentMember();
-  if (!me?.isAdmin) return new Response("Forbidden", { status: 403 });
+/** CSV of one club's chat feedback. `?club=<slug>` picks the club (default: the root club). Club admins only. */
+export async function GET(req: NextRequest) {
+  const slug = req.nextUrl.searchParams.get("club");
+  const club = slug ? await getClubBySlug(slug) : await getDefaultClub();
+  if (!club) return new Response("Not found", { status: 404 });
+  const admin = await currentClubAdmin(club);
+  if (!admin) return new Response("Forbidden", { status: 403 });
   const db = await getDb();
-  const rows = await db.query.feedback.findMany({ orderBy: desc(schema.feedback.updatedAt) });
-  const bookings = rows.length ? await db.query.bookings.findMany({ where: inArray(schema.bookings.id, rows.map((r) => r.bookingId)) }) : [];
-  const members = await db.query.members.findMany();
+  const rows = await db.query.feedback.findMany({ where: eq(schema.feedback.orgId, club.id), orderBy: desc(schema.feedback.updatedAt) });
+  const bookings = rows.length
+    ? await db.query.bookings.findMany({ where: and(eq(schema.bookings.orgId, club.id), inArray(schema.bookings.id, rows.map((r) => r.bookingId))) })
+    : [];
+  const members = await db.query.members.findMany({ where: eq(schema.members.orgId, club.id) });
   const bookingById = new Map(bookings.map((b) => [b.id, b]));
   const memberById = new Map(members.map((m) => [m.id, m]));
+  const tz = club.timezone;
 
   const header = ["Chat date", "Student name", "Student email", "Class year", "Host", "Host email", "Attended", "Program", "Fit rating (1-5)", "Notes", "Student topics", "Source", "Feedback updated"];
   const lines = [header.map(csvCell).join(",")];
@@ -29,10 +37,10 @@ export async function GET() {
     const m = memberById.get(f.memberId);
     lines.push(
       [
-        b ? fmtDateTime(b.startsAt) : "",
+        b ? fmtDateTime(b.startsAt, tz) : "",
         b?.studentName ?? "",
         b?.studentEmail ?? "",
-        b?.studentYear ? yearLabel(b.studentYear) : "",
+        b?.studentYear ? yearLabel(club.classYears, b.studentYear) : "",
         m?.name || m?.email || "",
         m?.email ?? "",
         f.attended ? "Yes" : "No-show",
@@ -41,7 +49,7 @@ export async function GET() {
         f.notes,
         b?.studentNotes ?? "",
         b?.source === "manual" ? "Logged by host" : "Booked on site",
-        fmtDateTime(f.updatedAt),
+        fmtDateTime(f.updatedAt, tz),
       ]
         .map(csvCell)
         .join(","),
@@ -50,7 +58,7 @@ export async function GET() {
   return new Response("﻿" + lines.join("\r\n"), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="ali-coffee-chat-feedback.csv"`,
+      "Content-Disposition": `attachment; filename="${club.slug}-coffee-chat-feedback.csv"`,
     },
   });
 }

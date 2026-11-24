@@ -4,9 +4,9 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveProfile } from "@/app/actions/member";
 import type { Member } from "@/db/schema";
-import { CLASS_YEARS } from "@/lib/config";
+import type { ClubSettings } from "@/lib/config";
 
-export default function ProfileForm({ member }: { member: Member }) {
+export default function ProfileForm({ member, settings }: { member: Member; settings: ClubSettings }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [saved, setSaved] = useState(false);
@@ -22,7 +22,7 @@ export default function ProfileForm({ member }: { member: Member }) {
         const fd = new FormData(e.currentTarget);
         setError(null);
         start(async () => {
-          const res = await saveProfile(fd);
+          const res = await saveProfile(settings.slug, fd);
           if (!res.ok) {
             setError(res.error ?? "Could not save.");
             return;
@@ -71,7 +71,7 @@ export default function ProfileForm({ member }: { member: Member }) {
       <div className="sm:col-span-2">
         <span className="label">I&apos;ll chat with</span>
         <div className="flex flex-wrap gap-2">
-          {CLASS_YEARS.map((y) => (
+          {settings.classYears.map((y) => (
             <label key={y.id} className="flex cursor-pointer items-center gap-2 rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-700 has-[:checked]:border-amber-700 has-[:checked]:bg-amber-50 has-[:checked]:text-amber-900">
               <input type="checkbox" name="years" value={y.id} defaultChecked={accepted.has(y.id)} className="h-4 w-4 accent-amber-800" />
               {y.label}s

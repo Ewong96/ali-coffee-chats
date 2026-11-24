@@ -1,16 +1,24 @@
-import { APP_TITLE, CLUB_NAME } from "@/lib/config";
+import { clubTitle, getDefaultClub } from "@/lib/club";
 
-export const metadata = { title: `Privacy · ${APP_TITLE}` };
+export const dynamic = "force-dynamic";
 
-export default function PrivacyPage() {
+export async function generateMetadata() {
+  const club = await getDefaultClub();
+  return { title: `Privacy · ${clubTitle(club)}` };
+}
+
+export default async function PrivacyPage() {
+  const club = await getDefaultClub();
+  const title = clubTitle(club);
   return (
     <main className="mx-auto max-w-2xl px-4 py-12">
       <h1 className="text-3xl font-bold text-stone-900">Privacy Policy</h1>
-      <p className="mt-2 text-sm text-stone-500">Last updated September 2026</p>
+      <p className="mt-2 text-sm text-stone-500">Last updated November 2026</p>
       <div className="prose prose-stone mt-6 max-w-none text-stone-700 [&_h2]:mt-8 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-stone-900 [&_p]:mt-3 [&_ul]:mt-3 [&_ul]:list-disc [&_ul]:pl-6">
         <p>
-          {APP_TITLE} is a scheduling tool run by the {CLUB_NAME} student club. It lets students book short conversations with club board
-          members. This page explains what information the tool handles and why.
+          {title} is a scheduling tool run by the {club.name} student club. It lets students book short conversations with club board
+          members. Other student clubs may be given their own private page inside the same tool to schedule chats with their own board;
+          each club only ever sees its own students, hosts and notes. This page explains what information the tool handles and why.
         </p>
 
         <h2>Information from students who book a chat</h2>
@@ -34,9 +42,9 @@ export default function PrivacyPage() {
         <h2>How information is used</h2>
         <p>
           Only to schedule chats, send the related calendar invites and confirmation emails, and let the club&apos;s board review how
-          chats went. Board members may record short private notes after a chat, which are visible only to club board administrators.
-          Information is never sold or shared with third parties beyond the services needed to run the tool (hosting, database, and
-          email delivery).
+          chats went. Board members may record short private notes after a chat, which are visible only to that club&apos;s board
+          administrators. Information is never sold or shared with third parties beyond the services needed to run the tool (hosting,
+          database, and email delivery), and is never shared between clubs.
         </p>
 
         <h2>Retention and deletion</h2>

@@ -4,23 +4,25 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DateTime } from "luxon";
 import { setException } from "@/app/actions/member";
-import { BOOKING_WINDOW_END, BOOKING_WINDOW_START, TIMEZONE } from "@/lib/config";
+import type { ClubSettings } from "@/lib/config";
 import { daySlotStarts, minutesLabel } from "@/lib/time";
 
 type Rule = { weekday: number; startMin: number };
 type Exc = { date: string; startMin: number; kind: "block" | "open" };
 
-export default function ExceptionsEditor({ rules, exceptions, today }: { rules: Rule[]; exceptions: Exc[]; today: string }) {
+export default function ExceptionsEditor({ settings, rules, exceptions, today }: { settings: ClubSettings; rules: Rule[]; exceptions: Exc[]; today: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const minDate = today > BOOKING_WINDOW_START ? today : BOOKING_WINDOW_START;
-  const maxDate = BOOKING_WINDOW_END;
+  const tz = settings.timezone;
+  const minDate = today > settings.windowStart ? today : settings.windowStart;
+  const maxDate = settings.windowEnd;
   const [date, setDate] = useState(minDate <= maxDate ? minDate : today);
 
-  const dt = DateTime.fromISO(date, { zone: TIMEZONE });
+  const dt = DateTime.fromISO(date, { zone: tz });
   const weekday = dt.isValid ? dt.weekday - 1 : -1;
   const ruleSet = useMemo(() => new Set(rules.filter((r) => r.weekday === weekday).map((r) => r.startMin)), [rules, weekday]);
   const excMap = useMemo(() => new Map(exceptions.filter((e) => e.date === date).map((e) => [e.startMin, e.kind])), [exceptions, date]);
+  const starts = useMemo(() => daySlotStarts(settings), [settings]);
 
   function toggle(min: number) {
     const recurring = ruleSet.has(min);
@@ -29,7 +31,7 @@ export default function ExceptionsEditor({ rules, exceptions, today }: { rules: 
     if (recurring) kind = current === "block" ? null : "block";
     else kind = current === "open" ? null : "open";
     start(async () => {
-      await setException(date, min, kind);
+      await setException(settings.slug, date, min, kind);
       router.refresh();
     });
   }
@@ -48,7 +50,7 @@ export default function ExceptionsEditor({ rules, exceptions, today }: { rules: 
 
       {dt.isValid && (
         <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
-          {daySlotStarts().map((min) => {
+          {starts.map((min) => {
             const recurring = ruleSet.has(min);
             const exc = excMap.get(min);
             const open = (recurring && exc !== "block") || exc === "open";
@@ -75,11 +77,11 @@ export default function ExceptionsEditor({ rules, exceptions, today }: { rules: 
             {upcoming.map((e) => (
               <li key={`${e.date}|${e.startMin}`} className="flex items-center justify-between px-3 py-2">
                 <span>
-                  <span className="text-stone-800">{DateTime.fromISO(e.date, { zone: TIMEZONE }).toFormat("ccc, LLL d")}</span>
+                  <span className="text-stone-800">{DateTime.fromISO(e.date, { zone: tz }).toFormat("ccc, LLL d")}</span>
                   <span className="text-stone-500"> · {minutesLabel(e.startMin)} · </span>
                   <span className={e.kind === "block" ? "text-red-700" : "text-emerald-700"}>{e.kind === "block" ? "blocked" : "opened"}</span>
                 </span>
-                <button type="button" className="text-xs text-stone-500 hover:text-stone-900" disabled={pending} onClick={() => start(async () => { await setException(e.date, e.startMin, null); router.refresh(); })}>
+                <button type="button" className="text-xs text-stone-500 hover:text-stone-900" disabled={pending} onClick={() => start(async () => { await setException(settings.slug, e.date, e.startMin, null); router.refresh(); })}>
                   Remove
                 </button>
               </li>

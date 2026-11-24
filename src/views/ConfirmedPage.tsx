@@ -1,18 +1,19 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import type { Club } from "@/lib/club";
+import { clubPath } from "@/lib/club";
 import { fmtDateLong, fmtTime, tzAbbrev } from "@/lib/time";
 
-export const dynamic = "force-dynamic";
-
-export default async function ConfirmedPage({ params }: PageProps<"/book/confirmed/[id]">) {
-  const { id } = await params;
+/** Post-booking confirmation. Only shows bookings that belong to this club. */
+export default async function ConfirmedPage({ club, id }: { club: Club; id: string }) {
   const db = await getDb();
-  const b = await db.query.bookings.findFirst({ where: eq(schema.bookings.id, id) });
+  const b = await db.query.bookings.findFirst({ where: and(eq(schema.bookings.id, id), eq(schema.bookings.orgId, club.id)) });
   if (!b) notFound();
   const host = await db.query.members.findFirst({ where: eq(schema.members.id, b.memberId) });
   const isLink = /^https?:\/\//.test(b.location);
+  const tz = club.timezone;
 
   return (
     <main className="mx-auto max-w-xl px-4 py-16">
@@ -26,7 +27,7 @@ export default async function ConfirmedPage({ params }: PageProps<"/book/confirm
         </p>
 
         <dl className="mt-6 divide-y divide-stone-100 rounded-xl border border-stone-200 text-sm">
-          <Row k="When" v={`${fmtDateLong(b.startsAt)} · ${fmtTime(b.startsAt)} – ${fmtTime(b.endsAt)} ${tzAbbrev(b.startsAt)}`} />
+          <Row k="When" v={`${fmtDateLong(b.startsAt, tz)} · ${fmtTime(b.startsAt, tz)} – ${fmtTime(b.endsAt, tz)} ${tzAbbrev(tz, b.startsAt)}`} />
           <Row k="With" v={`${host?.name || host?.email || "An eboard member"}${host?.title ? ` · ${host.title}` : ""}`} />
           <Row
             k={b.mode === "in_person" ? "Where" : "Join"}
@@ -42,7 +43,7 @@ export default async function ConfirmedPage({ params }: PageProps<"/book/confirm
         </dl>
 
         <p className="mt-6 text-xs text-stone-500">Can&apos;t make it? Reply to the calendar invite so your host can free up the slot.</p>
-        <Link href="/" className="btn-secondary mt-6">Back to calendar</Link>
+        <Link href={clubPath(club)} className="btn-secondary mt-6">Back to calendar</Link>
       </div>
     </main>
   );

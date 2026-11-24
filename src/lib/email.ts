@@ -1,9 +1,9 @@
 import nodemailer from "nodemailer";
-import { APP_TITLE } from "./config";
 
 /**
  * Outbound email via Gmail SMTP. Set GMAIL_USER and GMAIL_APP_PASSWORD (a Google "app password",
  * not the account password). If they are missing, sending is skipped and logged.
+ * One shared sender account serves every club; the display name is the club's title.
  */
 export function emailConfigured(): boolean {
   return !!(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD);
@@ -22,7 +22,7 @@ function getTransporter() {
   return transporter;
 }
 
-export type Mail = { to: string; subject: string; text: string; html?: string; replyTo?: string };
+export type Mail = { to: string; subject: string; text: string; html?: string; replyTo?: string; fromName?: string };
 
 export async function sendEmail(mail: Mail): Promise<{ sent: boolean; error?: string }> {
   if (!emailConfigured()) {
@@ -31,7 +31,7 @@ export async function sendEmail(mail: Mail): Promise<{ sent: boolean; error?: st
   }
   try {
     await getTransporter().sendMail({
-      from: `"${APP_TITLE}" <${process.env.GMAIL_USER}>`,
+      from: `"${(mail.fromName ?? "Coffee Chats").replace(/"/g, "")}" <${process.env.GMAIL_USER}>`,
       to: mail.to,
       replyTo: mail.replyTo,
       subject: mail.subject,

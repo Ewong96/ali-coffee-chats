@@ -1,17 +1,21 @@
 import { DateTime } from "luxon";
-import { TIMEZONE, SLOT_MINUTES, DAY_START_HOUR, DAY_END_HOUR, BOOKING_WINDOW_START, BOOKING_WINDOW_END } from "./config";
+import type { ClubSettings } from "./config";
 
-export const now = () => DateTime.now().setZone(TIMEZONE);
+type Zoned = Pick<ClubSettings, "timezone">;
+type GridSettings = Pick<ClubSettings, "dayStartHour" | "dayEndHour" | "slotMinutes">;
+type WindowSettings = Pick<ClubSettings, "timezone" | "windowStart" | "windowEnd">;
+
+export const now = (tz: string) => DateTime.now().setZone(tz);
 
 /** 'YYYY-MM-DD' for a DateTime in the club timezone. */
-export const toDateKey = (dt: DateTime) => dt.setZone(TIMEZONE).toISODate()!;
+export const toDateKey = (dt: DateTime, tz: string) => dt.setZone(tz).toISODate()!;
 
 /** Luxon weekday is 1=Mon..7=Sun; we use 0=Mon..6=Sun. */
-export const weekdayIndex = (dt: DateTime) => dt.setZone(TIMEZONE).weekday - 1;
+export const weekdayIndex = (dt: DateTime, tz: string) => dt.setZone(tz).weekday - 1;
 
 /** Build an instant from a date key + minutes-after-midnight in the club timezone. */
-export function slotInstant(dateKey: string, startMin: number): DateTime {
-  return DateTime.fromISO(dateKey, { zone: TIMEZONE }).plus({ minutes: startMin });
+export function slotInstant(dateKey: string, startMin: number, tz: string): DateTime {
+  return DateTime.fromISO(dateKey, { zone: tz }).plus({ minutes: startMin });
 }
 
 export function minutesLabel(startMin: number): string {
@@ -22,48 +26,58 @@ export function minutesLabel(startMin: number): string {
   return m === 0 ? `${h12} ${suffix}` : `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
 
-export function slotRangeLabel(startMin: number): string {
-  return `${minutesLabel(startMin)} – ${minutesLabel(startMin + SLOT_MINUTES)}`;
+export function slotRangeLabel(startMin: number, slotMinutes: number): string {
+  return `${minutesLabel(startMin)} – ${minutesLabel(startMin + slotMinutes)}`;
 }
 
-/** All slot start minutes in a day, from the config window. */
-export function daySlotStarts(): number[] {
+/** All slot start minutes in a day for this club's grid hours and slot length. */
+export function daySlotStarts(s: GridSettings): number[] {
   const out: number[] = [];
-  for (let m = DAY_START_HOUR * 60; m < DAY_END_HOUR * 60; m += SLOT_MINUTES) out.push(m);
+  for (let m = s.dayStartHour * 60; m < s.dayEndHour * 60; m += s.slotMinutes) out.push(m);
   return out;
 }
 
-export function fmtDateLong(dt: DateTime | Date): string {
-  const d = dt instanceof Date ? DateTime.fromJSDate(dt) : dt;
-  return d.setZone(TIMEZONE).toFormat("cccc, LLLL d");
+const toDT = (dt: DateTime | Date) => (dt instanceof Date ? DateTime.fromJSDate(dt) : dt);
+
+export function fmtDateLong(dt: DateTime | Date, tz: string): string {
+  return toDT(dt).setZone(tz).toFormat("cccc, LLLL d");
 }
 
-export function fmtTime(dt: DateTime | Date): string {
-  const d = dt instanceof Date ? DateTime.fromJSDate(dt) : dt;
-  return d.setZone(TIMEZONE).toFormat("h:mm a");
+export function fmtTime(dt: DateTime | Date, tz: string): string {
+  return toDT(dt).setZone(tz).toFormat("h:mm a");
 }
 
-export function fmtDateTime(dt: DateTime | Date): string {
-  const d = dt instanceof Date ? DateTime.fromJSDate(dt) : dt;
-  return d.setZone(TIMEZONE).toFormat("ccc, LLL d 'at' h:mm a");
+export function fmtDateTime(dt: DateTime | Date, tz: string): string {
+  return toDT(dt).setZone(tz).toFormat("ccc, LLL d 'at' h:mm a");
 }
 
-export function tzAbbrev(dt?: DateTime | Date): string {
-  const d = dt ? (dt instanceof Date ? DateTime.fromJSDate(dt) : dt) : now();
-  return d.setZone(TIMEZONE).toFormat("ZZZZ");
+/** Short zone name ("EDT", "PST") for the club zone at the given instant (now by default). */
+export function tzAbbrev(tz: string, dt?: DateTime | Date): string {
+  const d = dt ? toDT(dt) : DateTime.now();
+  return d.setZone(tz).toFormat("ZZZZ");
 }
 
 /** The bookable window: [start, end) as instants in the club timezone. */
-export function bookingWindow(): { start: DateTime; end: DateTime } {
+export function bookingWindow(s: WindowSettings): { start: DateTime; end: DateTime } {
   return {
-    start: DateTime.fromISO(BOOKING_WINDOW_START, { zone: TIMEZONE }).startOf("day"),
-    end: DateTime.fromISO(BOOKING_WINDOW_END, { zone: TIMEZONE }).startOf("day").plus({ days: 1 }),
+    start: DateTime.fromISO(s.windowStart, { zone: s.timezone }).startOf("day"),
+    end: DateTime.fromISO(s.windowEnd, { zone: s.timezone }).startOf("day").plus({ days: 1 }),
   };
 }
 
-export function fmtWindow(): string {
-  const { start, end } = bookingWindow();
+export function fmtWindow(s: WindowSettings): string {
+  const { start, end } = bookingWindow(s);
   const last = end.minus({ days: 1 });
-  const sameMonth = start.month === last.month;
+  const sameMonth = start.month === last.month && start.year === last.year;
   return sameMonth ? `${start.toFormat("LLLL d")}–${last.toFormat("d")}` : `${start.toFormat("LLL d")} – ${last.toFormat("LLL d")}`;
 }
+
+export const isValidTimezone = (tz: string) => {
+  try {
+    return Intl.supportedValuesOf("timeZone").includes(tz) || DateTime.now().setZone(tz).isValid;
+  } catch {
+    return false;
+  }
+};
+
+export { type Zoned };

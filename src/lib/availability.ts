@@ -2,7 +2,8 @@ import { DateTime } from "luxon";
 import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { Member } from "@/db/schema";
-import { MIN_LEAD_MINUTES, SLOT_MINUTES, TIMEZONE, type ClassYear, type MeetingMode } from "./config";
+import type { Club } from "./club";
+import type { MeetingMode } from "./config";
 import { GoogleAuthError, freeBusy, markGoogleDisconnected, type BusyInterval } from "./google";
 import { bookingWindow, now, slotInstant, toDateKey, weekdayIndex } from "./time";
 
@@ -33,33 +34,34 @@ export function acceptedYears(member: Member): string[] {
   return member.acceptedYears.split(",").map((y) => y.trim()).filter(Boolean);
 }
 
-/** Members eligible to take chats: active, connected to Google Calendar, and (if given) accepting this class year. */
-export async function bookableMembers(year?: ClassYear): Promise<Member[]> {
+/** Members of this club eligible to take chats: active, connected to Google Calendar, and (if given) accepting this class year. */
+export async function bookableMembers(club: Club, year?: string): Promise<Member[]> {
   const db = await getDb();
-  const all = await db.query.members.findMany({ where: eq(schema.members.active, true) });
+  const all = await db.query.members.findMany({ where: and(eq(schema.members.orgId, club.id), eq(schema.members.active, true)) });
   return all.filter((m) => !!m.googleRefreshToken && (!year || acceptedYears(m).includes(year)));
 }
 
 /**
- * Every open slot across all bookable members between rangeStart (inclusive) and rangeEnd (exclusive).
+ * Every open slot across the club's bookable members between rangeStart (inclusive) and rangeEnd (exclusive).
  * Applies recurring rules, per-date exceptions, existing bookings, lead time, and Google busy blocks.
  */
-export async function computeOpenSlots(rangeStart: DateTime, rangeEnd: DateTime, year?: ClassYear): Promise<OpenSlot[]> {
+export async function computeOpenSlots(club: Club, rangeStart: DateTime, rangeEnd: DateTime, year?: string): Promise<OpenSlot[]> {
+  const tz = club.timezone;
   // Work in the club timezone regardless of the server's zone (Vercel runs in UTC): day boundaries
-  // and weekday lookups below must be Eastern days, or slots before 8 PM ET land on the wrong date.
-  rangeStart = rangeStart.setZone(TIMEZONE);
-  rangeEnd = rangeEnd.setZone(TIMEZONE);
+  // and weekday lookups below must be club-local days, or evening slots land on the wrong date.
+  rangeStart = rangeStart.setZone(tz);
+  rangeEnd = rangeEnd.setZone(tz);
   // Clamp to the booking window so nothing outside it is ever offered.
-  const win = bookingWindow();
+  const win = bookingWindow(club);
   if (rangeStart < win.start) rangeStart = win.start;
   if (rangeEnd > win.end) rangeEnd = win.end;
   if (rangeStart >= rangeEnd) return [];
   const db = await getDb();
-  const members = await bookableMembers(year);
+  const members = await bookableMembers(club, year);
   if (!members.length) return [];
   const memberIds = members.map((m) => m.id);
-  const startKey = toDateKey(rangeStart);
-  const endKey = toDateKey(rangeEnd);
+  const startKey = toDateKey(rangeStart, tz);
+  const endKey = toDateKey(rangeEnd, tz);
 
   const [rules, exceptions, booked] = await Promise.all([
     db.query.availabilityRules.findMany({ where: inArray(schema.availabilityRules.memberId, memberIds) }),
@@ -72,11 +74,12 @@ export async function computeOpenSlots(rangeStart: DateTime, rangeEnd: DateTime,
     }),
     db.query.bookings.findMany({
       where: and(
+        inArray(schema.bookings.memberId, memberIds),
         eq(schema.bookings.status, "confirmed"),
         gte(schema.bookings.startsAt, rangeStart.toJSDate()),
         lt(schema.bookings.startsAt, rangeEnd.toJSDate()),
       ),
-      columns: { memberId: true, startsAt: true },
+      columns: { memberId: true, startsAt: true, endsAt: true },
     }),
   ]);
 
@@ -85,7 +88,7 @@ export async function computeOpenSlots(rangeStart: DateTime, rangeEnd: DateTime,
     members.map(async (m) => {
       if (!m.checkGoogleBusy || !m.googleRefreshToken || m.googleTokenError) return busyByMember.set(m.id, []);
       try {
-        busyByMember.set(m.id, await freeBusy(m.googleRefreshToken, rangeStart.toJSDate(), rangeEnd.toJSDate()));
+        busyByMember.set(m.id, await freeBusy(m.googleRefreshToken, rangeStart.toJSDate(), rangeEnd.toJSDate(), tz));
       } catch (err) {
         busyByMember.set(m.id, []);
         if (err instanceof GoogleAuthError) await markGoogleDisconnected(m.id, err.message).catch(() => {});
@@ -93,8 +96,13 @@ export async function computeOpenSlots(rangeStart: DateTime, rangeEnd: DateTime,
     }),
   );
 
-  const bookedKeys = new Set(booked.map((b) => `${b.memberId}|${b.startsAt.getTime()}`));
-  const earliest = now().plus({ minutes: MIN_LEAD_MINUTES });
+  // A host's existing chats (including ones logged by hand at odd times) block overlapping slots.
+  const bookedByMember = new Map<string, BusyInterval[]>();
+  for (const b of booked) {
+    if (!bookedByMember.has(b.memberId)) bookedByMember.set(b.memberId, []);
+    bookedByMember.get(b.memberId)!.push({ start: b.startsAt, end: b.endsAt });
+  }
+  const earliest = now(tz).plus({ minutes: club.minLeadMinutes });
 
   // Index rules and exceptions
   const rulesBy = new Map<string, Map<number, string | null>>(); // memberId|weekday -> startMin -> mode
@@ -112,8 +120,8 @@ export async function computeOpenSlots(rangeStart: DateTime, rangeEnd: DateTime,
 
   const slots = new Map<number, OpenSlot>();
   for (let day = rangeStart.startOf("day"); day < rangeEnd; day = day.plus({ days: 1 })) {
-    const dateKey = toDateKey(day);
-    const wd = weekdayIndex(day);
+    const dateKey = toDateKey(day, tz);
+    const wd = weekdayIndex(day, tz);
     for (const m of members) {
       const daySlots = new Map(rulesBy.get(`${m.id}|${wd}`) ?? []);
       for (const e of excBy.get(`${m.id}|${dateKey}`) ?? []) {
@@ -121,11 +129,11 @@ export async function computeOpenSlots(rangeStart: DateTime, rangeEnd: DateTime,
         else daySlots.set(e.startMin, e.mode);
       }
       for (const [startMin, modeOverride] of daySlots) {
-        const start = slotInstant(dateKey, startMin);
+        const start = slotInstant(dateKey, startMin, tz);
         if (start < earliest || start < rangeStart || start >= rangeEnd) continue;
         const startDate = start.toJSDate();
-        const endDate = start.plus({ minutes: SLOT_MINUTES }).toJSDate();
-        if (bookedKeys.has(`${m.id}|${startDate.getTime()}`)) continue;
+        const endDate = start.plus({ minutes: club.slotMinutes }).toJSDate();
+        if (overlapsBusy(startDate, endDate, bookedByMember.get(m.id) ?? [])) continue;
         if (overlapsBusy(startDate, endDate, busyByMember.get(m.id) ?? [])) continue;
         const t = startDate.getTime();
         if (!slots.has(t)) slots.set(t, { startsAt: startDate, dateKey, startMin, candidates: [] });
@@ -137,8 +145,8 @@ export async function computeOpenSlots(rangeStart: DateTime, rangeEnd: DateTime,
 }
 
 /** Fresh candidate list for one exact slot start. */
-export async function candidatesForSlot(startsAt: Date, year?: ClassYear): Promise<Candidate[]> {
-  const start = DateTime.fromJSDate(startsAt, { zone: TIMEZONE });
-  const slots = await computeOpenSlots(start, start.plus({ minutes: SLOT_MINUTES }), year);
+export async function candidatesForSlot(club: Club, startsAt: Date, year?: string): Promise<Candidate[]> {
+  const start = DateTime.fromJSDate(startsAt, { zone: club.timezone });
+  const slots = await computeOpenSlots(club, start, start.plus({ minutes: club.slotMinutes }), year);
   return slots.find((s) => s.startsAt.getTime() === startsAt.getTime())?.candidates ?? [];
 }

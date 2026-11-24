@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { saveRules, type RuleInput } from "@/app/actions/member";
-import { WEEKDAYS } from "@/lib/config";
+import { WEEKDAYS, type ClubSettings } from "@/lib/config";
 import { daySlotStarts, minutesLabel } from "@/lib/time";
 
 type CellState = "off" | "default" | "in_person" | "virtual";
@@ -21,10 +21,10 @@ const CELL_CLASS: Record<CellState, string> = {
 
 type Drag = { base: Cells; state: CellState; startCol: number; startRow: number };
 
-export default function AvailabilityGrid({ initialRules, defaultMode }: { initialRules: RuleInput[]; defaultMode: "in_person" | "virtual" }) {
+export default function AvailabilityGrid({ settings, initialRules, defaultMode }: { settings: ClubSettings; initialRules: RuleInput[]; defaultMode: "in_person" | "virtual" }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const starts = useMemo(() => daySlotStarts(), []);
+  const starts = useMemo(() => daySlotStarts(settings), [settings]);
   const initial = useMemo(() => {
     const m: Cells = new Map();
     for (const r of initialRules) m.set(key(r.weekday, r.startMin), r.mode ?? "default");
@@ -101,7 +101,7 @@ export default function AvailabilityGrid({ initialRules, defaultMode }: { initia
         const [wd, min] = k.split("|").map(Number);
         rules.push({ weekday: wd, startMin: min, mode: s === "in_person" || s === "virtual" ? s : null });
       }
-      await saveRules(rules);
+      await saveRules(settings.slug, rules);
       setDirty(false);
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
@@ -110,6 +110,7 @@ export default function AvailabilityGrid({ initialRules, defaultMode }: { initia
   }
 
   const count = cells.size;
+  const rowHeight = settings.slotMinutes >= 45 ? "h-9" : "h-7";
 
   return (
     <div>
@@ -129,7 +130,7 @@ export default function AvailabilityGrid({ initialRules, defaultMode }: { initia
             const hour = min % 60 === 0;
             return (
               <FragmentRow key={min}>
-                <div className={`pr-2 text-right text-[11px] leading-7 text-stone-500 ${hour ? "" : "invisible"}`}>{minutesLabel(min)}</div>
+                <div className={`pr-2 text-right text-[11px] ${settings.slotMinutes >= 45 ? "leading-9" : "leading-7"} text-stone-500 ${hour ? "" : "invisible"}`}>{minutesLabel(min)}</div>
                 {Array.from({ length: 7 }, (_, col) => {
                   const s = cells.get(key(col, min)) ?? "off";
                   return (
@@ -138,7 +139,7 @@ export default function AvailabilityGrid({ initialRules, defaultMode }: { initia
                       ref={col === 0 && row === 0 ? firstCellRef : undefined}
                       type="button"
                       title={`${WEEKDAYS[col]} ${minutesLabel(min)}`}
-                      className={`h-7 border-r border-b border-stone-200 transition-colors ${col === 0 ? "border-l" : ""} ${hour ? "border-t border-t-stone-300" : ""} ${CELL_CLASS[s]}`}
+                      className={`${rowHeight} border-r border-b border-stone-200 transition-colors ${col === 0 ? "border-l" : ""} ${hour ? "border-t border-t-stone-300" : ""} ${CELL_CLASS[s]}`}
                       onPointerDown={(e) => onPointerDown(e, col, row)}
                     />
                   );

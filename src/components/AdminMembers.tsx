@@ -3,16 +3,18 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { addMember, removeMember, setMemberActive, setMemberAdmin } from "@/app/actions/admin";
-import { yearLabel } from "@/lib/config";
+import { yearLabel, type ClubSettings } from "@/lib/config";
 import type { HostStats } from "@/lib/stats";
 
 type Row = { id: string; email: string; name: string; title: string; active: boolean; isAdmin: boolean; connected: boolean; tokenExpired: boolean; weeklySlots: number; years: string[]; stats: HostStats };
 
-export default function AdminMembers({ members, meId }: { members: Row[]; meId: string }) {
+export default function AdminMembers({ settings, members, meId }: { settings: ClubSettings; members: Row[]; meId: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const slug = settings.slug;
+  const allYears = settings.classYears.map((y) => y.id);
 
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>) => {
     setError(null);
@@ -32,7 +34,7 @@ export default function AdminMembers({ members, meId }: { members: Row[]; meId: 
           e.preventDefault();
           const fd = new FormData(e.currentTarget);
           run(async () => {
-            const res = await addMember(fd);
+            const res = await addMember(slug, fd);
             if (res.ok) formRef.current?.reset();
             return res;
           });
@@ -60,7 +62,9 @@ export default function AdminMembers({ members, meId }: { members: Row[]; meId: 
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-100">
-            {members.map((m) => (
+            {members.map((m) => {
+              const known = m.years.filter((y) => allYears.includes(y));
+              return (
               <tr key={m.id} className={m.active ? "" : "opacity-50"}>
                 <td className="py-2 pr-3">
                   <div className="font-medium text-stone-900">{m.name || <span className="text-stone-400">No name yet</span>}</div>
@@ -76,21 +80,21 @@ export default function AdminMembers({ members, meId }: { members: Row[]; meId: 
                 </td>
                 <td className="py-2 pr-3 text-stone-700">{m.stats.upcoming}</td>
                 <td className="py-2 pr-3 text-stone-700">{m.weeklySlots}</td>
-                <td className="py-2 pr-3 text-stone-700">{m.years.length === 4 ? "All years" : m.years.map((y) => yearLabel(y)).join(", ") || "None"}</td>
+                <td className="py-2 pr-3 text-stone-700">{known.length === allYears.length ? "All years" : known.map((y) => yearLabel(settings.classYears, y)).join(", ") || "None"}</td>
                 <td className="py-2 pr-3">
-                  <input type="checkbox" className="h-4 w-4 accent-amber-800" checked={m.isAdmin} disabled={pending || m.id === meId} onChange={(e) => run(() => setMemberAdmin(m.id, e.target.checked))} />
+                  <input type="checkbox" className="h-4 w-4 accent-amber-800" checked={m.isAdmin} disabled={pending || m.id === meId} onChange={(e) => run(() => setMemberAdmin(slug, m.id, e.target.checked))} />
                 </td>
                 <td className="py-2 text-right whitespace-nowrap">
                   {m.id !== meId && (
                     <>
-                      <button className="mr-3 text-xs text-stone-600 hover:text-stone-900" disabled={pending} onClick={() => run(() => setMemberActive(m.id, !m.active))}>
+                      <button className="mr-3 text-xs text-stone-600 hover:text-stone-900" disabled={pending} onClick={() => run(() => setMemberActive(slug, m.id, !m.active))}>
                         {m.active ? "Deactivate" : "Reactivate"}
                       </button>
                       <button
                         className="text-xs text-red-600 hover:text-red-800"
                         disabled={pending}
                         onClick={() => {
-                          if (confirm(`Remove ${m.email}? Their availability and booking history will be deleted.`)) run(() => removeMember(m.id));
+                          if (confirm(`Remove ${m.email}? Their availability and booking history will be deleted.`)) run(() => removeMember(slug, m.id));
                         }}
                       >
                         Remove
@@ -99,7 +103,8 @@ export default function AdminMembers({ members, meId }: { members: Row[]; meId: 
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

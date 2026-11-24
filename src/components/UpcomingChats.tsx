@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cancelBooking, retryAllCalendarInvites, retryCalendarInvite } from "@/app/actions/member";
 import { fmtDateTime, tzAbbrev } from "@/lib/time";
-import { yearLabel } from "@/lib/config";
+import { yearLabel, type ClubSettings } from "@/lib/config";
 
 export type ChatRow = {
   id: string;
@@ -19,12 +19,13 @@ export type ChatRow = {
   hostName?: string;
 };
 
-export default function UpcomingChats({ bookings, showHost = false }: { bookings: ChatRow[]; showHost?: boolean }) {
+export default function UpcomingChats({ settings, bookings, showHost = false }: { settings: ClubSettings; bookings: ChatRow[]; showHost?: boolean }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const failedCount = bookings.filter((b) => b.calendarError).length;
+  const tz = settings.timezone;
 
   if (!bookings.length) return <p className="text-sm text-stone-500">No upcoming chats yet. Once students book, they&apos;ll show up here.</p>;
 
@@ -42,7 +43,7 @@ export default function UpcomingChats({ bookings, showHost = false }: { bookings
               setError(null);
               setNotice(null);
               start(async () => {
-                const res = await retryAllCalendarInvites();
+                const res = await retryAllCalendarInvites(settings.slug);
                 if (res.sent) setNotice(`Sent ${res.sent} invite${res.sent === 1 ? "" : "s"}.`);
                 if (!res.ok) setError(res.error ?? "Some invites failed.");
                 router.refresh();
@@ -63,10 +64,10 @@ export default function UpcomingChats({ bookings, showHost = false }: { bookings
             <li key={b.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
               <div className="min-w-0">
                 <div className="font-medium text-stone-900">
-                  {fmtDateTime(d)} <span className="text-stone-400">{tzAbbrev(d)}</span>
+                  {fmtDateTime(d, tz)} <span className="text-stone-400">{tzAbbrev(tz, d)}</span>
                 </div>
                 <div className="text-sm text-stone-700">
-                  {b.studentName}{b.studentYear && <span className="text-stone-500"> · {yearLabel(b.studentYear)}</span>} · <a className="underline decoration-stone-300" href={`mailto:${b.studentEmail}`}>{b.studentEmail}</a>
+                  {b.studentName}{b.studentYear && <span className="text-stone-500"> · {yearLabel(settings.classYears, b.studentYear)}</span>} · <a className="underline decoration-stone-300" href={`mailto:${b.studentEmail}`}>{b.studentEmail}</a>
                   {showHost && b.hostName && <span className="text-stone-500"> · with {b.hostName}</span>}
                 </div>
                 <div className="text-sm text-stone-500">
@@ -92,7 +93,7 @@ export default function UpcomingChats({ bookings, showHost = false }: { bookings
                     setError(null);
                     setNotice(null);
                     start(async () => {
-                      const res = await retryCalendarInvite(b.id);
+                      const res = await retryCalendarInvite(settings.slug, b.id);
                       if (!res.ok) setError(res.error ?? "Could not send the invite.");
                       else setNotice(`Invite sent to ${b.studentName}.`);
                       router.refresh();
@@ -109,7 +110,7 @@ export default function UpcomingChats({ bookings, showHost = false }: { bookings
                   if (!confirm(`Cancel the chat with ${b.studentName}? They'll get a cancellation from Google Calendar.`)) return;
                   setError(null);
                   start(async () => {
-                    const res = await cancelBooking(b.id);
+                    const res = await cancelBooking(settings.slug, b.id);
                     if (!res.ok) setError(res.error ?? "Could not cancel.");
                     router.refresh();
                   });

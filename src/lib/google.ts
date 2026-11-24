@@ -1,5 +1,3 @@
-import { TIMEZONE } from "./config";
-
 type TokenResponse = { access_token: string; expires_in: number };
 
 /** Placeholder stored by the local-only dev login; never a real Google credential. */
@@ -47,7 +45,7 @@ const busyCache = new Map<string, { at: number; busy: BusyInterval[] }>();
 const BUSY_TTL_MS = 2 * 60 * 1000;
 
 /** Busy intervals on the member's primary calendar. Cached briefly; failures return []. */
-export async function freeBusy(refreshToken: string, timeMin: Date, timeMax: Date): Promise<BusyInterval[]> {
+export async function freeBusy(refreshToken: string, timeMin: Date, timeMax: Date, timeZone: string): Promise<BusyInterval[]> {
   if (refreshToken === DEV_FAKE_TOKEN) return [];
   const key = `${refreshToken}|${timeMin.toISOString()}|${timeMax.toISOString()}`;
   const cached = busyCache.get(key);
@@ -60,7 +58,7 @@ export async function freeBusy(refreshToken: string, timeMin: Date, timeMax: Dat
       body: JSON.stringify({
         timeMin: timeMin.toISOString(),
         timeMax: timeMax.toISOString(),
-        timeZone: TIMEZONE,
+        timeZone,
         items: [{ id: "primary" }],
       }),
     });
@@ -86,6 +84,7 @@ export type CreateEventInput = {
   description: string;
   start: Date;
   end: Date;
+  timeZone: string;
   attendees: { email: string; displayName?: string }[];
   location?: string;
   createMeet?: boolean;
@@ -99,8 +98,8 @@ export async function createEvent(input: CreateEventInput): Promise<CreatedEvent
   const body: Record<string, unknown> = {
     summary: input.summary,
     description: input.description,
-    start: { dateTime: input.start.toISOString(), timeZone: TIMEZONE },
-    end: { dateTime: input.end.toISOString(), timeZone: TIMEZONE },
+    start: { dateTime: input.start.toISOString(), timeZone: input.timeZone },
+    end: { dateTime: input.end.toISOString(), timeZone: input.timeZone },
     attendees: input.attendees,
     guestsCanModify: false,
     reminders: { useDefault: true },
@@ -137,10 +136,15 @@ export async function deleteEvent(refreshToken: string, eventId: string): Promis
   invalidateBusyCache();
 }
 
-/** Record that a member's Google connection is dead so the UI can ask them to sign in again. */
+/**
+ * Record that a member's Google connection is dead so the UI can ask them to sign in again.
+ * The same Google account may back member rows in several clubs; they all share the token, so mark them all.
+ */
 export async function markGoogleDisconnected(memberId: string, message: string) {
   const { getDb, schema } = await import("@/db");
   const { eq } = await import("drizzle-orm");
   const db = await getDb();
-  await db.update(schema.members).set({ googleTokenError: message.slice(0, 300) }).where(eq(schema.members.id, memberId));
+  const me = await db.query.members.findFirst({ where: eq(schema.members.id, memberId) });
+  if (!me) return;
+  await db.update(schema.members).set({ googleTokenError: message.slice(0, 300) }).where(eq(schema.members.email, me.email));
 }

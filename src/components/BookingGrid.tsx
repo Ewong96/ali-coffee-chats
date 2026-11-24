@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createBooking } from "@/app/actions/book";
-import type { ClassYear, MeetingMode } from "@/lib/config";
+import type { ClubSettings, MeetingMode } from "@/lib/config";
 import { minutesLabel, slotRangeLabel } from "@/lib/time";
 
 export type DayInfo = { dateKey: string; weekday: string; date: string };
@@ -12,7 +12,7 @@ export type SlotInfo = { iso: string; dateKey: string; startMin: number; modes: 
 const MODE_LABEL: Record<MeetingMode, string> = { in_person: "In person", virtual: "Virtual" };
 const MODE_ICON: Record<MeetingMode, string> = { in_person: "📍", virtual: "💻" };
 
-export default function BookingGrid({ days, slots, tz, year, openingNote }: { days: DayInfo[]; slots: SlotInfo[]; tz: string; year: ClassYear; openingNote?: string }) {
+export default function BookingGrid({ settings, days, slots, tz, year, openingNote }: { settings: ClubSettings; days: DayInfo[]; slots: SlotInfo[]; tz: string; year: string; openingNote?: string }) {
   const weeks = useMemo(() => {
     const out: DayInfo[][] = [];
     for (let i = 0; i < days.length; i += 7) out.push(days.slice(i, i + 7));
@@ -88,12 +88,12 @@ export default function BookingGrid({ days, slots, tz, year, openingNote }: { da
         })}
       </div>
 
-      {selected && <BookingModal slot={selected.slot} day={selected.day} tz={tz} year={year} onClose={() => setSelected(null)} />}
+      {selected && <BookingModal settings={settings} slot={selected.slot} day={selected.day} tz={tz} year={year} onClose={() => setSelected(null)} />}
     </div>
   );
 }
 
-function BookingModal({ slot, day, tz, year, onClose }: { slot: SlotInfo; day: DayInfo; tz: string; year: ClassYear; onClose: () => void }) {
+function BookingModal({ settings, slot, day, tz, year, onClose }: { settings: ClubSettings; slot: SlotInfo; day: DayInfo; tz: string; year: string; onClose: () => void }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -107,8 +107,8 @@ function BookingModal({ slot, day, tz, year, onClose }: { slot: SlotInfo; day: D
     e.preventDefault();
     setError(null);
     start(async () => {
-      const res = await createBooking({ startsAt: slot.iso, name, email, notes, preferredMode: pref, year });
-      if (res.ok) router.push(`/book/confirmed/${res.id}`);
+      const res = await createBooking(settings.slug, { startsAt: slot.iso, name, email, notes, preferredMode: pref, year });
+      if (res.ok) router.push(`${settings.basePath}/book/confirmed/${res.id}`);
       else setError(res.error);
     });
   }
@@ -119,7 +119,7 @@ function BookingModal({ slot, day, tz, year, onClose }: { slot: SlotInfo; day: D
         <div className="mb-4">
           <div className="text-xs font-semibold uppercase tracking-wide text-amber-800">Book a coffee chat</div>
           <div className="mt-1 text-lg font-semibold text-stone-900">{day.weekday}, {day.date}</div>
-          <div className="text-stone-600">{slotRangeLabel(slot.startMin)} {tz}</div>
+          <div className="text-stone-600">{slotRangeLabel(slot.startMin, settings.slotMinutes)} {tz}</div>
         </div>
 
         <div className="space-y-4">
